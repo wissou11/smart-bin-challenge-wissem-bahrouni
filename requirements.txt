@@ -1,0 +1,9 @@
+# CPU version of PyTorch: much smaller, and enough here
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+streamlit
+pandas
+pillow
+requests
+python-dotenv

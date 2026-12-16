@@ -1,0 +1,13 @@
+# secrets: never push them
+.env
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# system
+.DS_Store
