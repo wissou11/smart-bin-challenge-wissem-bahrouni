@@ -8,10 +8,21 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 import api
-from model import CLASSES, load_model, predict
+from model import CLASSES, heatmap, load_model, predict
 
 MODEL_FILE = Path("model.pt")
 TEST_FOLDER = Path("data/test")
+RESULTS = Path("results")
+
+TEAM = "Wissem Bahrouni and ..."     # write the name of your teammate
+SURE = 0.60                         # below this probability, the app says "not sure" and asks for a second photo
+ADVICE = {                          # general advice: the rules change from one city to another
+    "cardboard": "Flatten it and keep it dry, then put it with paper and cardboard.",
+    "glass": "Empty it and put it in the glass container. No drinking glasses, no mirrors: they melt differently.",
+    "metal": "Empty it, then put it with metal packaging. Metal can be recycled again and again.",
+    "paper": "Keep it clean and dry, then put it with paper. Greasy paper cannot be recycled.",
+    "plastic": "Empty it, then put it with plastic packaging. Check your local rules for bags and films.",
+}
 
 st.set_page_config(page_title="Smart Bin")
 
@@ -21,29 +32,112 @@ def get_model(changed_at):          # reloaded only when model.pt changes
     return load_model(MODEL_FILE)
 
 
-def try_page(model):
-    # TO_DO 6: this page is yours. Change the texts, the colours, the layout, say which bin to use, add "not sure"...
-    st.header("Which bin?")
-    source = st.radio("Photo", ["Upload", "Camera"], horizontal=True)
+def read_photo(file):
+    """Open a photo, put it upright, keep the centre square (the model was trained on squares)."""
+    image = ImageOps.exif_transpose(Image.open(file)).convert("RGB")
+    side = min(512, *image.size)
+    return ImageOps.fit(image, (side, side))
+
+
+def ask_photo(label, key):
+    source = st.radio(label, ["Upload", "Camera"], horizontal=True, key=f"{key}_source")
     if source == "Upload":
-        file = st.file_uploader("Choose a photo", type=["jpg", "jpeg", "png"])
+        file = st.file_uploader("Choose a photo", type=["jpg", "jpeg", "png"], key=f"{key}_file")
     else:
-        file = st.camera_input("Take a photo")
+        file = st.camera_input("Take a photo", key=f"{key}_camera")
     if file is None:
+        return None
+    try:
+        return read_photo(file)
+    except OSError:
+        st.error("This file cannot be read as a photo. Try another one.")
+        return None
+
+
+def paint_heatmap(image, grid):
+    """Colour in orange the zones that the model used."""
+    mask = Image.fromarray((grid * 170).astype("uint8")).resize(image.size, Image.BICUBIC)
+    return Image.composite(Image.new("RGB", image.size, (255, 110, 0)), image, mask)
+
+
+def try_page(model):
+    # TO_DO 6: "not sure" + second photo, sorting advice, and a heatmap that explains the answer.
+    st.header("What is it made of?")
+    st.caption("Put one object in the centre of the photo.")
+    image = ask_photo("Photo", "first")
+    if image is None:
         return
-    image = ImageOps.exif_transpose(Image.open(file)).convert("RGB")        # phone photos: put them upright
-    probabilities = predict(model, [image])[0].tolist()
-    best = max(range(len(CLASSES)), key=lambda i: probabilities[i])
+    images, probabilities = [image], predict(model, [image])[0]
+
+    if probabilities.max() < SURE:
+        st.warning(f"I am not sure: {probabilities.max():.0%} for {CLASSES[probabilities.argmax()]}. "
+                   "Show me another side, or come closer: I will combine the two photos.")
+        second = ask_photo("Second photo", "second")
+        if second is not None:
+            images.append(second)
+            probabilities = predict(model, images).mean(dim=0)
+
+    best = int(probabilities.argmax())
+    sure = probabilities[best] >= SURE
     left, right = st.columns(2)
-    left.image(image)
-    right.metric(f"{probabilities[best]:.0%} sure", CLASSES[best].capitalize())
-    right.bar_chart(pd.Series(probabilities, index=CLASSES), horizontal=True)
+    for i, photo in enumerate(images, start=1):
+        left.image(photo, caption=f"Photo {i}" if len(images) > 1 else None)
+    right.metric(f"{probabilities[best]:.0%} sure", CLASSES[best].capitalize() if sure else f"Maybe {CLASSES[best]}")
+    right.bar_chart(pd.Series(probabilities.tolist(), index=CLASSES), horizontal=True)
+    if sure:
+        right.success(ADVICE[CLASSES[best]])
+    else:
+        right.info("Still a doubt: check the recycling symbol on the object.")
+
+    if st.toggle("Why this answer?"):
+        st.caption(f"In orange: the zones that made the model think of {CLASSES[best]}. "
+                   "Orange on the background means: do not trust this answer.")
+        for column, photo in zip(st.columns(2), images):
+            column.image(paint_heatmap(photo, heatmap(model, photo, best)))
 
 
 def about_page():
+    # TO_DO 7: our story. The tables come from results/, written by: python train.py --cv
     st.header("How we built it")
-    # TO_DO 7: tell visitors who you are, which model you chose, what you tried and what it changed.
-    st.write("Write your story here.")
+    st.write(f"By **{TEAM}**, for the course Deep Learning for Image Analysis.")
+    st.markdown("""
+**Our question.** The networks we start from learned to recognise *objects* on ImageNet. But a bottle can be glass or plastic:
+we need the *material*. Is a material more a texture than an object?
+
+**What we tested**
+- **Texture head**: we join the middle layers (textures) and the last layers (objects), with average and max pooling.
+- **Fine-tuning in three phases**: first the new head, then the last layers, then everything, with smaller steps for the old layers.
+- **Augmentation**: zooms, flips, quarter turns, and coloured lights like the blue, pink and yellow ones in the photos.
+- **Several views**: the model looks at the photo, at a zoom, and at their mirrors, then we average.
+
+**How we compared.** 100 validation images are too few: 1 image is 1 point. So we cut the data into 5 parts and trained 5 times.
+Each of the 500 images is predicted by a model that never saw it.
+""")
+    path = RESULTS / "experiments.csv"
+    if not path.exists():
+        st.info("The results will appear here after: python train.py --cv --name ...")
+        return
+    table = pd.read_csv(path)
+    table["accuracy"] = table["accuracy_full"].where(table["views"] == "full", table["accuracy_multi"])
+    st.subheader("Our experiments")
+    st.dataframe(table[["name", "model", "head", "augment", "phases", "views", "accuracy", "spread"]], hide_index=True,
+                 column_config={c: st.column_config.NumberColumn(format="percent") for c in ["accuracy", "spread"]})
+
+    best = table.loc[table["accuracy"].idxmax(), "name"]
+    path = RESULTS / f"{best}_predictions.csv"
+    if not path.exists():
+        return
+    answers = pd.read_csv(path)
+    st.subheader(f"What our best experiment ({best}) confuses")
+    st.caption("Rows: the true material. Columns: the answer of the model. 100 images per row.")
+    st.table(pd.crosstab(answers["true"], answers["predicted"]).reindex(index=CLASSES, columns=CLASSES, fill_value=0))
+    wrong = answers[answers["true"] != answers["predicted"]].nlargest(8, "confidence")
+    if len(wrong):
+        st.subheader("Its most confident mistakes")
+    for i, (_, row) in enumerate(wrong.iterrows()):
+        if i % 4 == 0:
+            columns = st.columns(4)
+        columns[i % 4].image(row["file"], caption=f"{row['true']}, not {row['predicted']} ({row['confidence']:.0%})")
 
 
 # ------------------------------------------------------------------ submission page: complete, nothing to change

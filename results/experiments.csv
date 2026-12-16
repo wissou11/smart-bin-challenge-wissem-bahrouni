@@ -1,0 +1,6 @@
+name,model,head,augment,phases,epochs,views,accuracy_full,accuracy_multi,spread,minutes
+1-baseline,mobilenet_v3_small,simple,False,1,6,full,0.702,0.692,0.0164,1.2
+2-augment,mobilenet_v3_small,simple,True,1,6,full,0.688,0.696,0.0335,1.6
+3-finetune,mobilenet_v3_small,simple,True,3,6+8+12,full,0.702,0.714,0.0311,11.4
+4-texture,mobilenet_v3_small,texture,True,3,6+8+12,full,0.672,0.676,0.0268,10.9
+5-efficientnet,efficientnet_b0,simple,True,3,6+8+12,full,0.774,0.766,0.0416,47.1
