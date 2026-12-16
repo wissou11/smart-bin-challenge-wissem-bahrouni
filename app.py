@@ -14,7 +14,7 @@ MODEL_FILE = Path("model.pt")
 TEST_FOLDER = Path("data/test")
 RESULTS = Path("results")
 
-TEAM = "Wissem Bahrouni and ..."     # write the name of your teammate
+TEAM = "Wissem Bahrouni"
 SURE = 0.60                         # below this probability, the app says "not sure" and asks for a second photo
 ADVICE = {                          # general advice: the rules change from one city to another
     "cardboard": "Flatten it and keep it dry, then put it with paper and cardboard.",
@@ -104,11 +104,20 @@ def about_page():
 **Our question.** The networks we start from learned to recognise *objects* on ImageNet. But a bottle can be glass or plastic:
 we need the *material*. Is a material more a texture than an object?
 
-**What we tested**
-- **Texture head**: we join the middle layers (textures) and the last layers (objects), with average and max pooling.
-- **Fine-tuning in three phases**: first the new head, then the last layers, then everything, with smaller steps for the old layers.
-- **Augmentation**: zooms, flips, quarter turns, and coloured lights like the blue, pink and yellow ones in the photos.
-- **Several views**: the model looks at the photo, at a zoom, and at their mirrors, then we average.
+**What we tested on MobileNet, one change at a time**
+- **Augmentation** (zooms, flips, quarter turns, coloured lights like the ones in the photos): no clear effect alone.
+- **Fine-tuning in three phases** (the new head, then the last layers, then everything, with smaller steps for the old layers):
+  back to the level of our baseline, about 70%.
+- **Texture head** (middle layers for textures + last layers for objects): about 3 points lower, so we dropped it.
+  Our idea was reasonable, but the test did not support it on this network.
+- **Several views** (the photo, a zoom, and their mirrors, then the average): about +1 point after fine-tuning, maybe luck.
+
+**What we learned.** After fine-tuning, the training loss was almost zero but the validation accuracy stayed near 70%: the network
+learned the training photos by heart. With 400 photos, this overfitting is our main limit.
+
+**Our final network: EfficientNet-B2** (allowed by our professor). In cross-validation, going from MobileNet to EfficientNet-B0
+raised the accuracy from 70% to 77%. On the leaderboard: MobileNet 68.6%, B0 79.6%, B2 80.2%.
+The step from B0 to B2 is only about 3 photos, so it may be luck.
 
 **How we compared.** 100 validation images are too few: 1 image is 1 point. So we cut the data into 5 parts and trained 5 times.
 Each of the 500 images is predicted by a model that never saw it.
